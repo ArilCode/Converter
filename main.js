@@ -61,6 +61,10 @@
     ppt2pdf: { name: 'PowerPoint → PDF', kind: 'pptx', accept: '.pptx', formats: 'PPTX (PowerPoint)', defName: 'ppt-ke-pdf', ext: 'pdf' },
     mergepdf: { name: 'Gabung PDF', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF — urutan sesuai nomor', defName: 'gabungan', ext: 'pdf' },
     txt2pdf: { name: 'Teks → PDF', kind: 'txt', accept: '.' + TXT_EXT.join(',.') + ',text/*', formats: 'TXT · MD · CSV · JSON · LOG dan teks lainnya', defName: 'teks-ke-pdf', ext: 'pdf' },
+    pdf2html: { name: 'PDF → HTML', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks (bukan hasil scan)', defName: 'pdf-ke-html', ext: 'html' },
+    pdf2word: { name: 'PDF → Word', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks (bukan hasil scan)', defName: 'pdf-ke-word', ext: 'docx' },
+    pdf2excel: { name: 'PDF → Excel', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks/tabel (bukan hasil scan)', defName: 'pdf-ke-excel', ext: 'xlsx' },
+    pdf2ppt: { name: 'PDF → PowerPoint', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF — setiap halaman jadi satu slide', defName: 'pdf-ke-ppt', ext: 'pptx' },
     pdf2txt: { name: 'PDF → Teks', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks (bukan hasil scan)', defName: 'pdf-ke-teks', ext: 'txt' }
   };
 
@@ -162,6 +166,7 @@
     html2canvas: { url: CDN + 'html2canvas/1.4.1/html2canvas.min.js', ok: () => window.html2canvas },
     xlsx: { url: CDN + 'xlsx/0.18.5/xlsx.full.min.js', ok: () => window.XLSX },
     mammoth: { urls: [CDN + 'mammoth/1.6.0/mammoth.browser.min.js', 'https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js'], ok: () => window.mammoth },
+    pptxgen: { urls: ['https://cdn.jsdelivr.net/gh/gitbrent/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', CDN + 'pptxgenjs/3.12.0/pptxgen.bundle.js'], ok: () => window.PptxGenJS },
     pdflib: { url: CDN + 'pdf-lib/1.17.1/pdf-lib.min.js', ok: () => window.PDFLib },
     pdfjs: {
       url: CDN + 'pdf.js/3.11.174/pdf.min.js',
@@ -194,7 +199,7 @@
     return libPromise[name];
   }
   // unduh pustaka di latar belakang sesuai alat yang dipilih (setelah browser idle)
-  const WARM = { img2pdf: ['jspdf'], txt2pdf: ['jspdf'], mergepdf: ['pdflib', 'pdfjs'], pdf2img: ['pdfjs', 'jszip'], imgconv: ['jszip'], imghd: ['jszip'], removebg: ['jszip'], restore: ['jszip'], html2pdf: ['jspdf', 'html2canvas'], word2pdf: ['jspdf', 'html2canvas', 'mammoth'], excel2pdf: ['jspdf', 'html2canvas', 'xlsx'], ppt2pdf: ['jspdf', 'html2canvas', 'jszip'], pdf2txt: ['pdfjs'] };
+  const WARM = { img2pdf: ['jspdf'], txt2pdf: ['jspdf'], mergepdf: ['pdflib', 'pdfjs'], pdf2img: ['pdfjs', 'jszip'], imgconv: ['jszip'], imghd: ['jszip'], removebg: ['jszip'], restore: ['jszip'], html2pdf: ['jspdf', 'html2canvas'], word2pdf: ['jspdf', 'html2canvas', 'mammoth'], excel2pdf: ['jspdf', 'html2canvas', 'xlsx'], ppt2pdf: ['jspdf', 'html2canvas', 'jszip'], pdf2html: ['pdfjs'], pdf2word: ['pdfjs', 'jszip'], pdf2excel: ['pdfjs', 'xlsx'], pdf2ppt: ['pdfjs', 'pptxgen'], pdf2txt: ['pdfjs'] };
   function warmLibs() {
     const run = () => (WARM[state.tool] || []).forEach(n => need(n).catch(() => {}));
     if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 2500 }); else setTimeout(run, 400);
@@ -268,7 +273,11 @@
       rsScratch: $('#rsScratch').checked,
       rsDenoise: $('#rsDenoise').checked,
       rsSharp: +$('#rsSharp').value,
-      rsPower: +$('#rsPower').value
+      rsPower: +$('#rsPower').value,
+      range2: $('#range2').value.trim(),
+      xlsMode: val('xlsMode') || 'pages',
+      pptMode: val('pptMode') || 'image',
+      wdBreak: $('#wdBreak').checked
     };
   }
 
@@ -1622,6 +1631,289 @@
     return await finishDocPdf(doc, o, lastW, lastH, 'tampilan disederhanakan (latar tema, bentuk & animasi mungkin berbeda)');
   }
 
+  /* ---------------------------------------------------------
+     PDF → HTML / Word / Excel / PowerPoint
+     Teks & posisi dibaca dengan pdf.js lalu disusun ulang (tanpa AI, hasil perkiraan).
+  --------------------------------------------------------- */
+  async function pdfExtract(file, o, prog) {
+    await need('pdfjs');
+    let pdf;
+    try { pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.file.arrayBuffer()) }).promise; }
+    catch (e) { throw new Error(`Tidak dapat membuka "${file.name}". File mungkin rusak atau terkunci kata sandi.`); }
+    const pages = parseRange(o.range2, pdf.numPages);
+    if (!pages.length) throw new Error(`Rentang halaman tidak valid untuk "${file.name}" (jumlah halaman: ${pdf.numPages}).`);
+    const out = [];
+    for (let pi = 0; pi < pages.length; pi++) {
+      checkCancel();
+      prog(pi / pages.length, pages[pi]);
+      const page = await pdf.getPage(pages[pi]);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      const its = tc.items.filter(it => it.str && it.str.trim()).map(it => ({
+        x: it.transform[4], y: vp.height - it.transform[5], w: it.width || 0,
+        s: Math.hypot(it.transform[0], it.transform[1]) || it.height || 10, str: it.str
+      }));
+      its.sort((a, b) => a.y - b.y || a.x - b.x);
+      const lines = [];
+      for (const it of its) {
+        const ln = lines[lines.length - 1];
+        if (ln && Math.abs(it.y - ln.y) <= Math.max(2, 0.45 * Math.min(it.s, ln.s))) { ln.items.push(it); ln.s = Math.max(ln.s, it.s); }
+        else lines.push({ y: it.y, s: it.s, items: [it] });
+      }
+      lines.forEach(ln => {
+        ln.items.sort((a, b) => a.x - b.x);
+        let t = '', prev = null;
+        for (const it of ln.items) {
+          const gap = prev ? it.x - (prev.x + prev.w) : 0;
+          t += (prev && gap > 0.12 * ln.s && !/\s$/.test(prev.str) && !/^\s/.test(it.str) ? ' ' : '') + it.str;
+          prev = it;
+        }
+        ln.text = t.replace(/\s+/g, ' ').trim();
+        ln.x0 = ln.items[0].x;
+        const last = ln.items[ln.items.length - 1]; ln.x1 = last.x + last.w;
+      });
+      lines.forEach(ln => {
+        ln.cells = []; let cur = null;
+        ln.items.forEach(it => {
+          if (cur && it.x - cur.x1 <= 0.9 * ln.s) { cur.t += (it.x - cur.x1 > 0.12 * ln.s && !/\s$/.test(cur.t) && !/^\s/.test(it.str) ? ' ' : '') + it.str; cur.x1 = it.x + it.w; }
+          else { cur = { x: it.x, x1: it.x + it.w, t: it.str }; ln.cells.push(cur); }
+        });
+        ln.cells.forEach(c => { c.t = c.t.replace(/\s+/g, ' ').trim(); });
+        ln.multi = ln.cells.length > 1;
+      });
+      // blok: tabel (2+ baris berkolom berurutan) atau paragraf (baris rapat dengan ukuran huruf mirip)
+      const paras = [];
+      for (let i = 0; i < lines.length;) {
+        const ln = lines[i];
+        if (ln.multi) {
+          let k = i; while (k < lines.length && lines[k].multi) k++;
+          if (k - i >= 2) { paras.push({ table: true, rows: lines.slice(i, k).map(l => l.cells.map(c => c.t)), s: ln.s, lastY: lines[k - 1].y }); i = k; continue; }
+        }
+        const p = paras[paras.length - 1];
+        const text = ln.multi ? ln.cells.map(c => c.t).join('   ') : ln.text;
+        if (p && !p.table && !p.multi && !ln.multi && (ln.y - p.lastY) <= 1.55 * Math.max(ln.s, p.s) && Math.abs(ln.s - p.s) / p.s < 0.2) {
+          p.text = /-$/.test(p.text) ? p.text.slice(0, -1) + text : p.text + ' ' + text;
+          p.lastY = ln.y;
+        } else paras.push({ text, s: ln.s, lastY: ln.y, multi: ln.multi });
+        i++;
+      }
+      out.push({ no: pages[pi], w: vp.width, h: vp.height, lines, paras });
+      page.cleanup();
+      if (pi % 5 === 4) await tick();
+    }
+    pdf.destroy();
+    return out;
+  }
+  const xmlEsc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  function medianSize(allPages) {
+    const arr = [];
+    allPages.forEach(pg => pg.paras.forEach(p => { if (p.table) return; for (let i = 0; i < Math.min(p.text.length, 200); i += 20) arr.push(p.s); }));
+    arr.sort((a, b) => a - b);
+    return arr.length ? arr[Math.floor(arr.length / 2)] : 11;
+  }
+  const headLevel = (p, med) => p.table || p.multi || p.text.length > 140 ? 0 : p.s >= med * 1.6 ? 1 : p.s >= med * 1.25 ? 2 : p.s >= med * 1.1 && p.text.length < 70 ? 3 : 0;
+  // kumpulkan semua file → [{name, pages}]
+  async function extractAll(o, what) {
+    const files = state.files, res = [];
+    for (let fi = 0; fi < files.length; fi++) {
+      const pages = await pdfExtract(files[fi], o, (f, no) => setProgress((fi + f) / files.length * 0.9, `${files[fi].name} — halaman ${no}`));
+      res.push({ name: files[fi].name, pages });
+    }
+    if (what !== 'ppt' && !res.some(d => d.pages.some(pg => pg.lines.length))) throw new Error('Tidak ada teks yang ditemukan. PDF ini kemungkinan hasil scan (berupa gambar). Coba ubah dulu ke gambar lewat menu PDF → Gambar.');
+    return res;
+  }
+  const docResult = (blob, ext, info, previewText) => ({ kind: 'doc', blob, ext, info: `${info} · ${fmtSize(blob.size)}`, text: previewText });
+
+  async function buildPdfToHtml(o) {
+    const docs = await extractAll(o, 'html');
+    const med = medianSize(docs.flatMap(d => d.pages));
+    let body = '', txt = '', pagesN = 0;
+    docs.forEach(d => {
+      if (docs.length > 1) body += `<h1 class="file">${esc(d.name)}</h1>\n`;
+      d.pages.forEach(pg => {
+        pagesN++;
+        body += `<section class="page" id="hal-${pg.no}">\n<div class="pno">Halaman ${pg.no}</div>\n`;
+        txt += `--- Halaman ${pg.no} ---\n`;
+        pg.paras.forEach(p => {
+          if (p.table) {
+            body += '<table>' + p.rows.map(r => '<tr>' + r.map(c => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') + '</table>\n';
+            txt += p.rows.map(r => r.join('\t')).join('\n') + '\n\n';
+            return;
+          }
+          const lv = headLevel(p, med);
+          body += lv ? `<h${lv + 1}>${esc(p.text)}</h${lv + 1}>\n` : `<p>${esc(p.text)}</p>\n`;
+          txt += p.text + '\n\n';
+        });
+        body += '</section>\n';
+      });
+    });
+    const base = getBase();
+    const html = `<!doctype html>\n<html lang="id">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(base)}</title>\n<style>\nbody{font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#1a1a1a;max-width:820px;margin:0 auto;padding:24px 16px;background:#fff}\n.page{padding:8px 0 24px;border-bottom:1px solid #ddd;margin-bottom:24px}\n.pno{font-size:12px;color:#888;margin-bottom:8px}\nh1.file{font-size:1.5em;margin:24px 0 8px}\nh2,h3,h4{line-height:1.3;margin:1em 0 .4em}\np{margin:0 0 .8em}\ntable{border-collapse:collapse;margin:0 0 1em;width:100%}\ntd{border:1px solid #bbb;padding:4px 8px;vertical-align:top}\n</style>\n</head>\n<body>\n${body}</body>\n</html>\n`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    return { kind: 'html', blob, ext: 'html', html, info: `${pagesN} halaman · ${fmtSize(blob.size)} · tata letak disederhanakan` };
+  }
+
+  async function buildPdfToWord(o) {
+    await need('jszip');
+    const docs = await extractAll(o, 'word');
+    const med = medianSize(docs.flatMap(d => d.pages));
+    const run = (t, sz, b) => `<w:r><w:rPr>${b ? '<w:b/>' : ''}${sz ? `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>` : ''}</w:rPr><w:t xml:space="preserve">${xmlEsc(t)}</w:t></w:r>`;
+    let ps = '', txt = '', pagesN = 0;
+    docs.forEach((d, di) => {
+      if (docs.length > 1) { if (di) ps += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'; ps += `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr>${run(d.name, 36, true)}</w:p>`; }
+      d.pages.forEach((pg, pi) => {
+        pagesN++;
+        if (o.wdBreak && (pi > 0)) ps += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        pg.paras.forEach(p => {
+          if (p.table) {
+            const nc = Math.max(...p.rows.map(r => r.length)), cw = Math.floor(9600 / nc);
+            const bd = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(s => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="999999"/>`).join('');
+            ps += `<w:tbl><w:tblPr><w:tblW w:w="${cw * nc}" w:type="dxa"/><w:tblBorders>${bd}</w:tblBorders></w:tblPr><w:tblGrid>${'<w:gridCol w:w="' + cw + '"/>'.repeat(nc)}</w:tblGrid>` +
+              p.rows.map(r => '<w:tr>' + Array.from({ length: nc }, (_, k) => `<w:tc><w:tcPr><w:tcW w:w="${cw}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:after="40"/></w:pPr>${run(r[k] || '', 0, false)}</w:p></w:tc>`).join('') + '</w:tr>').join('') + '</w:tbl><w:p/>';
+            txt += p.rows.map(r => r.join('\t')).join('\n') + '\n\n';
+            return;
+          }
+          const lv = headLevel(p, med);
+          const sz = lv === 1 ? 36 : lv === 2 ? 30 : lv === 3 ? 26 : 0;
+          ps += `<w:p><w:pPr><w:spacing w:after="${lv ? 160 : 120}"/></w:pPr>${run(p.text, sz, !!lv)}</w:p>`;
+          txt += p.text + '\n\n';
+        });
+      });
+    });
+    const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+    zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+    zip.file('word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="id-ID"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`);
+    zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${ps || '<w:p/>'}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+    setProgress(0.95, 'Menyusun file Word…');
+    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
+    return docResult(blob, 'docx', `${pagesN} halaman · teks, judul & tabel sederhana`, txt);
+  }
+
+  async function buildPdfToExcel(o) {
+    await need('xlsx');
+    const docs = await extractAll(o, 'excel');
+    const wb = XLSX.utils.book_new();
+    const used = new Set();
+    const sheetName = n => { let b = n.replace(/[\\\/\?\*\[\]:]/g, ' ').slice(0, 28).trim() || 'Sheet', s = b, k = 2; while (used.has(s.toLowerCase())) s = b.slice(0, 26) + ' ' + k++; used.add(s.toLowerCase()); return s; };
+    const num = t => /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(t) ? Number(t) : t;
+    // ubah baris-baris sebuah halaman menjadi kotak-kotak kolom
+    const pageRows = pg => {
+      const rows = [];
+      pg.lines.forEach(ln => {
+        const cells = []; let cur = null;
+        ln.items.forEach(it => {
+          if (cur && it.x - cur.x1 <= 0.9 * ln.s) { cur.t += (it.x - cur.x1 > 0.12 * ln.s && !/\s$/.test(cur.t) && !/^\s/.test(it.str) ? ' ' : '') + it.str; cur.x1 = it.x + it.w; }
+          else { cur = { x: it.x, x1: it.x + it.w, t: it.str }; cells.push(cur); }
+        });
+        rows.push({ s: ln.s, cells });
+      });
+      // posisi kolom: kelompokkan awal x dari baris yang punya lebih dari satu kotak
+      const xs = [];
+      rows.forEach(r => { if (r.cells.length > 1) r.cells.forEach(c => xs.push(c.x)); });
+      xs.sort((a, b) => a - b);
+      const cols = [];
+      xs.forEach(x => { const c = cols[cols.length - 1]; if (c && x - c.max <= 14) { c.max = x; c.sum += x; c.n++; } else cols.push({ min: x, max: x, sum: x, n: 1 }); });
+      const centers = cols.map(c => c.sum / c.n);
+      return rows.map(r => {
+        if (!centers.length || r.cells.length === 1) return [r.cells.map(c => c.t).join(' ').trim()];
+        const arr = [];
+        r.cells.forEach(c => {
+          let k = 0, best = 1e9;
+          centers.forEach((cx, i) => { const d = Math.abs(cx - c.x); if (d < best) { best = d; k = i; } });
+          arr[k] = arr[k] ? arr[k] + ' ' + c.t.trim() : c.t.trim();
+        });
+        return Array.from(arr, v => v === undefined ? '' : num(v));
+      });
+    };
+    const addSheet = (name, aoa) => {
+      const ws = XLSX.utils.aoa_to_sheet(aoa.length ? aoa : [['']]);
+      const wch = [];
+      aoa.forEach(r => r.forEach((v, i) => { wch[i] = Math.min(60, Math.max(wch[i] || 8, String(v).length + 2)); }));
+      ws['!cols'] = wch.map(w => ({ wch: w }));
+      XLSX.utils.book_append_sheet(wb, ws, sheetName(name));
+    };
+    let pagesN = 0, preview = '';
+    docs.forEach((d, di) => {
+      const prefix = docs.length > 1 ? d.name.replace(/\.pdf$/i, '').slice(0, 14) + ' ' : '';
+      const all = [];
+      d.pages.forEach(pg => {
+        pagesN++;
+        const rows = pageRows(pg);
+        if (o.xlsMode === 'one') { all.push([`— Halaman ${pg.no} —`]); rows.forEach(r => all.push(r)); }
+        else addSheet(`${prefix}Hal ${pg.no}`, rows);
+        if (preview.length < 4000) preview += `--- ${d.name} · Halaman ${pg.no} ---\n` + rows.slice(0, 40).map(r => r.join('\t')).join('\n') + '\n\n';
+      });
+      if (o.xlsMode === 'one') addSheet(prefix ? prefix.trim() : 'Data', all);
+    });
+    setProgress(0.95, 'Menyusun file Excel…');
+    await tick();
+    const arr = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([arr], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    return docResult(blob, 'xlsx', `${pagesN} halaman · ${wb.SheetNames.length} sheet · kolom diperkirakan`, preview.trim() + '\n\n(Pratinjau dipotong; buka file hasil untuk melihat semuanya.)');
+  }
+
+  async function buildPdfToPpt(o) {
+    await need('pdfjs'); await need('pptxgen');
+    const files = state.files;
+    const pptx = new PptxGenJS();
+    let first = true, count = 0, preview = '';
+    for (let fi = 0; fi < files.length; fi++) {
+      checkCancel();
+      const f = files[fi];
+      let pdf;
+      try { pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.file.arrayBuffer()) }).promise; }
+      catch (e) { throw new Error(`Tidak dapat membuka "${f.name}". File mungkin rusak atau terkunci kata sandi.`); }
+      const pages = parseRange(o.range2, pdf.numPages);
+      if (!pages.length) throw new Error(`Rentang halaman tidak valid untuk "${f.name}" (jumlah halaman: ${pdf.numPages}).`);
+      for (let pi = 0; pi < pages.length; pi++) {
+        checkCancel();
+        setProgress((fi + pi / pages.length) / files.length * 0.95, `${f.name} — halaman ${pages[pi]} (${pi + 1}/${pages.length})`);
+        const page = await pdf.getPage(pages[pi]);
+        const vp1 = page.getViewport({ scale: 1 });
+        const wIn = vp1.width / 72, hIn = vp1.height / 72;
+        if (first) { pptx.defineLayout({ name: 'PDF', width: wIn, height: hIn }); pptx.layout = 'PDF'; first = false; }
+        const slide = pptx.addSlide();
+        if (o.pptMode === 'image') {
+          let scale = 2;
+          let vp = page.getViewport({ scale });
+          if (vp.width * vp.height > 8e6) { scale *= Math.sqrt(8e6 / (vp.width * vp.height)); vp = page.getViewport({ scale }); }
+          const c = document.createElement('canvas');
+          c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+          const data = c.toDataURL('image/jpeg', 0.9);
+          c.width = c.height = 0;
+          slide.addImage({ data, x: 0, y: 0, w: wIn, h: hIn });
+        } else {
+          const tc = await page.getTextContent();
+          let any = false;
+          tc.items.forEach(it => {
+            if (!it.str || !it.str.trim()) return;
+            const s = Math.hypot(it.transform[0], it.transform[1]) || it.height || 10;
+            const x = it.transform[4] / 72, y = (vp1.height - it.transform[5] - s) / 72;
+            const w = Math.max((it.width || s * it.str.length * 0.5) / 72 + 0.15, 0.2);
+            slide.addText(it.str, { x, y, w, h: s / 72 * 1.3, fontSize: Math.max(6, Math.round(s * 10) / 10), fontFace: 'Arial', color: '000000', margin: 0, valign: 'top', wrap: false });
+            any = true;
+          });
+          if (any) preview += `Slide ${count + 1}: ` + tc.items.map(i => i.str).join(' ').replace(/\s+/g, ' ').slice(0, 120) + '\n';
+        }
+        page.cleanup();
+        count++;
+        await tick();
+      }
+      pdf.destroy();
+    }
+    setProgress(0.97, 'Menyusun file PowerPoint…');
+    await tick();
+    const blob = await pptx.write({ outputType: 'blob' });
+    const info = `${count} slide · ${o.pptMode === 'image' ? 'tiap slide berupa gambar halaman (akurat)' : 'teks bisa diedit, tata letak diperkirakan'}`;
+    return docResult(blob, 'pptx', info, o.pptMode === 'image' ? `${count} slide, masing-masing berisi gambar satu halaman PDF.\nUnduh file untuk membukanya di PowerPoint.` : (preview || '(Tidak ada teks yang ditemukan pada halaman yang dipilih.)'));
+  }
+
   async function packImages(images, ext, label) {
     const total = images.reduce((s, i) => s + i.blob.size, 0);
     if (images.length === 1) {
@@ -1706,6 +1998,10 @@
         case 'word2pdf': r = await buildWordPdf(o); break;
         case 'excel2pdf': r = await buildExcelPdf(o); break;
         case 'ppt2pdf': r = await buildPptPdf(o); break;
+        case 'pdf2html': r = await buildPdfToHtml(o); break;
+        case 'pdf2word': r = await buildPdfToWord(o); break;
+        case 'pdf2excel': r = await buildPdfToExcel(o); break;
+        case 'pdf2ppt': r = await buildPdfToPpt(o); break;
         case 'mergepdf': r = await buildMergePdf(o); break;
         case 'txt2pdf': r = await buildTextPdf(o); break;
         case 'pdf2txt': r = await buildPdfToText(); break;
@@ -1772,7 +2068,19 @@
     try {
       if (r.kind === 'pdf') await previewPdf(r.blob, body, token);
       else if (r.kind === 'images') previewImages(r.images, body);
-      else if (r.kind === 'text') {
+      else if (r.kind === 'html') {
+        const fr = document.createElement('iframe');
+        fr.setAttribute('sandbox', '');
+        fr.style.cssText = 'width:100%;height:70vh;border:0;background:#fff;border-radius:12px';
+        fr.srcdoc = r.html;
+        body.appendChild(fr);
+      } else if (r.kind === 'doc') {
+        const pre = document.createElement('pre');
+        pre.className = 'pv-text';
+        const t = r.text || '';
+        pre.textContent = (t.length > 20000 ? t.slice(0, 20000) + '\n\n… (dipotong)' : t) + '\n\n(Ini hanya pratinjau teks. Unduh file hasil untuk melihat tampilan aslinya.)';
+        body.appendChild(pre);
+      } else if (r.kind === 'text') {
         const pre = document.createElement('pre');
         pre.className = 'pv-text';
         pre.textContent = r.text.length > 300000 ? r.text.slice(0, 300000) + '\n\n… (preview dipotong, file lengkap ada di hasil download)' : r.text;
