@@ -61,6 +61,8 @@
     ppt2pdf: { name: 'PowerPoint → PDF', kind: 'pptx', accept: '.pptx', formats: 'PPTX (PowerPoint)', defName: 'ppt-ke-pdf', ext: 'pdf' },
     mergepdf: { name: 'Gabung PDF', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF — urutan sesuai nomor', defName: 'gabungan', ext: 'pdf' },
     txt2pdf: { name: 'Teks → PDF', kind: 'txt', accept: '.' + TXT_EXT.join(',.') + ',text/*', formats: 'TXT · MD · CSV · JSON · LOG dan teks lainnya', defName: 'teks-ke-pdf', ext: 'pdf' },
+    splitpdf: { name: 'Pisahkan PDF', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF — dipecah jadi beberapa file', defName: 'pdf-terpisah', ext: 'zip' },
+    delpdf: { name: 'Hapus Halaman PDF', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF — pilih halaman yang dibuang', defName: 'pdf-tanpa-halaman', ext: 'pdf' },
     pdf2html: { name: 'PDF → HTML', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks (bukan hasil scan)', defName: 'pdf-ke-html', ext: 'html' },
     pdf2word: { name: 'PDF → Word', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks (bukan hasil scan)', defName: 'pdf-ke-word', ext: 'docx' },
     pdf2excel: { name: 'PDF → Excel', kind: 'pdf', accept: '.pdf,application/pdf', formats: 'PDF yang berisi teks/tabel (bukan hasil scan)', defName: 'pdf-ke-excel', ext: 'xlsx' },
@@ -206,7 +208,7 @@
     return libPromise[name];
   }
   // unduh pustaka di latar belakang sesuai alat yang dipilih (setelah browser idle)
-  const WARM = { img2pdf: ['jspdf'], txt2pdf: ['jspdf'], mergepdf: ['pdflib', 'pdfjs'], pdf2img: ['pdfjs', 'jszip'], imgconv: ['jszip'], imghd: ['jszip'], removebg: ['jszip'], restore: ['jszip'], html2pdf: ['jspdf', 'html2canvas'], word2pdf: ['jspdf', 'html2canvas', 'mammoth'], excel2pdf: ['jspdf', 'html2canvas', 'xlsx'], ppt2pdf: ['jspdf', 'html2canvas', 'jszip'], pdf2html: ['pdfjs'], pdf2word: ['pdfjs', 'jszip'], pdf2excel: ['pdfjs', 'xlsx'], pdf2ppt: ['pdfjs', 'pptxgen'], pdf2txt: ['pdfjs'] };
+  const WARM = { img2pdf: ['jspdf'], txt2pdf: ['jspdf'], mergepdf: ['pdflib', 'pdfjs'], pdf2img: ['pdfjs', 'jszip'], imgconv: ['jszip'], imghd: ['jszip'], removebg: ['jszip'], restore: ['jszip'], html2pdf: ['jspdf', 'html2canvas'], word2pdf: ['jspdf', 'html2canvas', 'mammoth'], excel2pdf: ['jspdf', 'html2canvas', 'xlsx'], ppt2pdf: ['jspdf', 'html2canvas', 'jszip'], splitpdf: ['pdflib', 'jszip'], delpdf: ['pdflib', 'jszip'], pdf2html: ['pdfjs'], pdf2word: ['pdfjs', 'jszip'], pdf2excel: ['pdfjs', 'xlsx'], pdf2ppt: ['pdfjs', 'pptxgen'], pdf2txt: ['pdfjs'] };
   function warmLibs() {
     const run = () => (WARM[state.tool] || []).forEach(n => need(n).catch(() => {}));
     if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 2500 }); else setTimeout(run, 400);
@@ -284,7 +286,11 @@
       range2: $('#range2').value.trim(),
       xlsMode: val('xlsMode') || 'pages',
       pptMode: val('pptMode') || 'image',
-      wdBreak: $('#wdBreak').checked
+      wdBreak: $('#wdBreak').checked,
+      splitMode: val('splitMode') || 'each',
+      splitN: Math.max(1, Math.floor(+$('#splitN').value) || 2),
+      splitRanges: $('#splitRanges').value.trim(),
+      delRange: $('#delRange').value.trim()
     };
   }
 
@@ -301,6 +307,7 @@
     const o = getOpts();
     if ((state.tool === 'imgconv' || state.tool === 'imghd' || state.tool === 'restore') && state.files.length === 1) return o.convFormat === 'jpeg' ? 'jpg' : o.convFormat;
     if (state.tool === 'removebg' && state.files.length === 1) return 'png';
+    if (state.tool === 'delpdf' && state.files.length > 1) return 'zip';
     return TOOLS[state.tool].ext;
   }
 
@@ -317,6 +324,9 @@
 
     // tampilkan pengaturan sesuai alat
     $$('[data-tools]').forEach(el => { el.hidden = !el.dataset.tools.split(' ').includes(t); });
+
+    $('#splitNWrap').hidden = o.splitMode !== 'every';
+    $('#splitRangeWrap').hidden = o.splitMode !== 'ranges';
 
     // opsi fit-to-image tidak untuk teks
     const paper = $('#paper');
@@ -1927,6 +1937,101 @@
     return docResult(blob, 'pptx', info, o.pptMode === 'image' ? `${count} slide, masing-masing berisi gambar satu halaman PDF.\nUnduh file untuk membukanya di PowerPoint.` : (preview || '(Tidak ada teks yang ditemukan pada halaman yang dipilih.)'));
   }
 
+  /* ---------------------------------------------------------
+     Pisahkan PDF & Hapus Halaman PDF (pdf-lib, semua di perangkat)
+  --------------------------------------------------------- */
+  async function loadPdfLib(file) {
+    const { PDFDocument } = window.PDFLib;
+    try { return await PDFDocument.load(await file.file.arrayBuffer(), { ignoreEncryption: true }); }
+    catch (e) { throw new Error(`Tidak dapat membaca "${file.name}". File mungkin rusak atau terkunci kata sandi.`); }
+  }
+  async function pickPages(src, pages1) {   // pages1: nomor halaman (mulai 1) → PDF baru berupa bytes
+    const { PDFDocument } = window.PDFLib;
+    const out = await PDFDocument.create();
+    const cp = await out.copyPages(src, pages1.map(p => p - 1));
+    cp.forEach(p => out.addPage(p));
+    return await out.save();
+  }
+  function uniqueName(used, name) {
+    let n = name, k = 2;
+    while (used.has(n.toLowerCase())) n = name.replace(/\.pdf$/i, '') + '-' + (k++) + '.pdf';
+    used.add(n.toLowerCase());
+    return n;
+  }
+  async function zipPdfs(outs, label) {
+    await need('jszip');
+    const zip = new JSZip();
+    outs.forEach(o => zip.file(o.name, o.bytes));
+    setProgress(0.97, 'Menyusun ZIP…');
+    await tick();
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    const listing = outs.map((o, i) => `${i + 1}. ${o.name}  (${o.pages} halaman · ${fmtSize(o.bytes.length)})`).join('\n');
+    return docResult(blob, 'zip', `${outs.length} file PDF ${label}`, listing);
+  }
+
+  async function buildSplitPdf(o) {
+    await need('pdflib'); await need('jszip');
+    const files = state.files, outs = [], used = new Set();
+    for (let fi = 0; fi < files.length; fi++) {
+      checkCancel();
+      const f = files[fi], base = f.name.replace(/\.pdf$/i, '');
+      setProgress(fi / files.length * 0.9, `Membaca ${f.name}`);
+      const src = await loadPdfLib(f);
+      const n = src.getPageCount(), w = String(n).length;
+      let groups = [];
+      if (o.splitMode === 'each') for (let p = 1; p <= n; p++) groups.push([p]);
+      else if (o.splitMode === 'every') for (let p = 1; p <= n; p += o.splitN) groups.push(Array.from({ length: Math.min(o.splitN, n - p + 1) }, (_, i) => p + i));
+      else {
+        if (!o.splitRanges) throw new Error('Isi dulu rentang halaman, misalnya 1-3, 4-6, 7.');
+        o.splitRanges.split(',').forEach(part => { const g = parseRange(part.trim(), n); if (g.length) groups.push(g); });
+        if (!groups.length) throw new Error(`Tidak ada rentang yang cocok untuk "${f.name}" (jumlah halaman: ${n}).`);
+      }
+      for (let gi = 0; gi < groups.length; gi++) {
+        checkCancel();
+        setProgress((fi + gi / groups.length) / files.length * 0.9, `${f.name} — bagian ${gi + 1}/${groups.length}`);
+        const g = groups[gi], a = Math.min(...g), b = Math.max(...g);
+        const contiguous = g.length === b - a + 1;
+        const label = g.length === 1 ? `hal-${pad(a, w)}` : contiguous ? `hal-${pad(a, w)}-${pad(b, w)}` : `bagian-${gi + 1}`;
+        const bytes = await pickPages(src, g);
+        outs.push({ name: uniqueName(used, `${base}-${label}.pdf`), bytes, pages: g.length });
+        if (gi % 10 === 9) await tick();
+      }
+    }
+    if (outs.length === 1) {
+      const blob = new Blob([outs[0].bytes], { type: 'application/pdf' });
+      return { kind: 'pdf', blob, ext: 'pdf', info: `1 file · ${outs[0].pages} halaman · ${fmtSize(blob.size)}` };
+    }
+    return await zipPdfs(outs, 'dalam ZIP');
+  }
+
+  async function buildDeletePdf(o) {
+    if (!o.delRange) throw new Error('Isi dulu halaman yang ingin dihapus, misalnya 2,5-7.');
+    await need('pdflib'); await need('jszip');
+    const files = state.files, outs = [], used = new Set();
+    let removed = 0;
+    for (let fi = 0; fi < files.length; fi++) {
+      checkCancel();
+      const f = files[fi], base = f.name.replace(/\.pdf$/i, '');
+      setProgress(fi / files.length * 0.9, `Memproses ${f.name}`);
+      const src = await loadPdfLib(f);
+      const n = src.getPageCount();
+      const del = parseRange(o.delRange, n);
+      if (!del.length) throw new Error(`Tidak ada halaman yang cocok untuk "${f.name}" (jumlah halaman: ${n}).`);
+      const delSet = new Set(del);
+      const keep = Array.from({ length: n }, (_, i) => i + 1).filter(p => !delSet.has(p));
+      if (!keep.length) throw new Error(`Semua halaman "${f.name}" akan terhapus. Sisakan minimal satu halaman.`);
+      const bytes = await pickPages(src, keep);
+      removed += del.length;
+      outs.push({ name: uniqueName(used, `${base}-tanpa-halaman.pdf`), bytes, pages: keep.length });
+      await tick();
+    }
+    if (outs.length === 1) {
+      const blob = new Blob([outs[0].bytes], { type: 'application/pdf' });
+      return { kind: 'pdf', blob, ext: 'pdf', info: `${outs[0].pages} halaman tersisa (${removed} dihapus) · ${fmtSize(blob.size)}` };
+    }
+    return await zipPdfs(outs, `dalam ZIP (${removed} halaman dihapus)`);
+  }
+
   async function packImages(images, ext, label) {
     const total = images.reduce((s, i) => s + i.blob.size, 0);
     if (images.length === 1) {
@@ -2011,6 +2116,8 @@
         case 'word2pdf': r = await buildWordPdf(o); break;
         case 'excel2pdf': r = await buildExcelPdf(o); break;
         case 'ppt2pdf': r = await buildPptPdf(o); break;
+        case 'splitpdf': r = await buildSplitPdf(o); break;
+        case 'delpdf': r = await buildDeletePdf(o); break;
         case 'pdf2html': r = await buildPdfToHtml(o); break;
         case 'pdf2word': r = await buildPdfToWord(o); break;
         case 'pdf2excel': r = await buildPdfToExcel(o); break;

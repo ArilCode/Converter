@@ -163,6 +163,14 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4"/><path d="M8 20h8"/><path d="M8 9h8"/><path d="M8 12h5"/></svg>
         <span>PDF → PowerPoint</span>
       </button>
+      <button class="tool" aria-pressed="false" data-tool="splitpdf" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88"/><path d="M14.47 14.48 20 20"/><path d="M8.12 8.12 12 12"/></svg>
+        <span>Pisahkan PDF</span>
+      </button>
+      <button class="tool" aria-pressed="false" data-tool="delpdf" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14h6"/></svg>
+        <span>Hapus Halaman PDF</span>
+      </button>
     </nav>
       </div>
     </dialog>
@@ -451,6 +459,32 @@
             <label><input type="radio" name="pptMode" value="image" checked><span>Gambar<small>tampilan sama persis</small></span></label>
             <label><input type="radio" name="pptMode" value="text"><span>Teks<small>bisa diedit</small></span></label>
           </div>
+        </div>
+
+        <!-- Pisahkan PDF -->
+        <div class="setting" data-tools="splitpdf">
+          <span class="setting-label">Cara memisahkan</span>
+          <div class="segmented seg3" role="radiogroup" aria-label="Cara memisahkan">
+            <label><input type="radio" name="splitMode" value="each" checked><span>Per halaman</span></label>
+            <label><input type="radio" name="splitMode" value="every"><span>Setiap N</span></label>
+            <label><input type="radio" name="splitMode" value="ranges"><span>Rentang</span></label>
+          </div>
+          <div id="splitNWrap" hidden style="margin-top:12px">
+            <label class="setting-label" for="splitN">Jumlah halaman per file</label>
+            <input type="number" id="splitN" min="1" step="1" value="2" inputmode="numeric">
+          </div>
+          <div id="splitRangeWrap" hidden style="margin-top:12px">
+            <label class="setting-label" for="splitRanges">Rentang halaman</label>
+            <input type="text" id="splitRanges" placeholder="mis. 1-3, 4-6, 7" autocomplete="off">
+            <p class="hint">Pisahkan dengan koma. Tiap bagian menjadi satu file PDF sendiri.</p>
+          </div>
+          <p class="hint">Kalau hasilnya lebih dari satu file, semuanya dikemas dalam satu ZIP.</p>
+        </div>
+        <!-- Hapus halaman PDF -->
+        <div class="setting" data-tools="delpdf">
+          <label class="setting-label" for="delRange">Halaman yang dihapus</label>
+          <input type="text" id="delRange" placeholder="mis. 2, 5-7" autocomplete="off">
+          <p class="hint">Halaman lainnya tetap dipertahankan dalam urutan aslinya. Kalau kamu memilih beberapa PDF, rentang yang sama dipakai untuk semuanya dan hasilnya dikemas dalam ZIP.</p>
         </div>
 
         <!-- Watermark -->
