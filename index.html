@@ -42,6 +42,12 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
+  <style>
+    /* perbaikan: daftar file tidak boleh membuat scroll melompat, dan nama file terkunci saat belum ada file */
+    .file-list { overflow-anchor: none; scroll-behavior: auto; }
+    .file-list .file { content-visibility: visible; contain-intrinsic-size: none; animation: none; }
+    #fileName:disabled { opacity: .55; cursor: not-allowed; }
+  </style>
 </head>
 <body>
   <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -170,7 +176,7 @@
       <div class="about-body">
         <div class="about-logo" aria-hidden="true">ACE</div>
         <h4>ACE Converter</h4>
-        <p>Web untuk mengubah dan mengolah file langsung di HP atau komputermu: gambar ke PDF, PDF ke gambar, ubah format gambar, gabung PDF, teks ke PDF, dan PDF ke teks, dan lainnya.</p>
+        <p>Web untuk mengubah dan mengolah file langsung di HP atau komputermu: gambar ke PDF, PDF ke gambar, ubah format gambar, gabung PDF, teks ke PDF, dan PDF ke teks.</p>
         <p>Semua proses berjalan di perangkatmu, file tidak diunggah ke server mana pun, jadi aman dan privat.</p>
         <a class="btn secondary about-link" href="https://my-all-link.vercel.app/" target="_blank" rel="noopener noreferrer">Kunjungi my-all-link.vercel.app</a>
         <p class="about-credit">Code By ACE</p>

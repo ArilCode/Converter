@@ -144,8 +144,15 @@
   }
 
   const prog = { el: $('#progress'), title: $('#progTitle'), text: $('#progText'), bar: $('#progBar'), pct: $('#progPct') };
-  function showProgress(title) { prog.title.textContent = title; setProgress(0, 'Mempersiapkan…'); prog.el.hidden = false; document.body.classList.add('no-scroll'); }
-  function hideProgress() { prog.el.hidden = true; if (![menuDlg, aboutDlg, previewDlg].some(d => d && d.open)) document.body.classList.remove('no-scroll'); }
+  let lockY = 0;
+  function showProgress(title) { prog.title.textContent = title; setProgress(0, 'Mempersiapkan…'); prog.el.hidden = false; lockY = window.scrollY; document.body.classList.add('no-scroll'); }
+  function hideProgress() {
+    prog.el.hidden = true;
+    if (![menuDlg, aboutDlg, previewDlg].some(d => d && d.open)) {
+      document.body.classList.remove('no-scroll');
+      if (Math.abs(window.scrollY - lockY) > 2) window.scrollTo({ top: lockY, behavior: 'instant' });   // jaga posisi halaman, tanpa animasi
+    }
+  }
   function setProgress(frac, text) {
     const p = Math.round(clamp(frac, 0, 1) * 100);
     prog.bar.style.width = p + '%';
@@ -348,6 +355,12 @@
     $('#listStat').textContent = n ? `${n} file · ${fmtSize(total)}` : '';
     $('#previewBtn').disabled = $('#downloadBtn').disabled = n === 0 || state.busy;
 
+    // nama file hasil: dikosongkan & tidak bisa diketik kalau belum ada file
+    const nameEl = $('#fileName');
+    if (n === 0 && nameEl.value) nameEl.value = '';
+    nameEl.disabled = n === 0;
+    nameEl.title = n === 0 ? 'Tambahkan file terlebih dahulu' : '';
+
     updateSuffix();
     updatePreview();
   }
@@ -426,8 +439,7 @@
     warmLibs();
     items.forEach(enqueueThumb);
     toast(`${items.length} file ditambahkan.`, 'ok', 2200);
-    const lastRow = list.lastElementChild;
-    if (lastRow) lastRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    list.scrollTop = list.scrollHeight;   // langsung ke file terbaru (tanpa animasi)
   }
 
   function subText(f) {
@@ -466,7 +478,7 @@
   function flashRow(id) {
     const li = list.querySelector(`.file[data-id="${id}"]`);
     if (!li) return;
-    li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    { const lr = list.getBoundingClientRect(), r = li.getBoundingClientRect(); if (r.top < lr.top) list.scrollTop -= lr.top - r.top; else if (r.bottom > lr.bottom) list.scrollTop += r.bottom - lr.bottom; }
     li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
   }
 
@@ -504,6 +516,7 @@
     if (!ok) return;
     state.files = [];
     thumbQueue.length = 0;
+    $('#fileName').value = '';
     invalidate();
     renderList();
     toast('Semua file dihapus.', 'ok', 2000);

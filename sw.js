@@ -1,8 +1,8 @@
 /* ACE Converter — Service Worker (mode offline)
    Naikkan angka VERSION setiap kali kamu mengubah file web supaya HP memperbarui cache. */
-const VERSION = 'v8';
+const VERSION = 'v9';
 const APP_CACHE = 'ace-app-' + VERSION;
-const LIB_CACHE = 'ace-lib-v1';      // pustaka CDN (versinya sudah dikunci di URL)
+const LIB_CACHE = 'ace-lib-v1'; // pustaka CDN (versinya sudah dikunci di URL)
 const FONT_CACHE = 'ace-font-v1';
 
 const APP_FILES = [
@@ -27,8 +27,8 @@ const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wgh
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
     const app = await caches.open(APP_CACHE);
-    await app.addAll(APP_FILES);                       // wajib berhasil
-    const lib = await caches.open(LIB_CACHE);          // sisanya "usahakan", tidak menggagalkan instal
+    await app.addAll(APP_FILES); // wajib berhasil
+    const lib = await caches.open(LIB_CACHE); // sisanya "usahakan", tidak menggagalkan instal
     await Promise.all(LIB_FILES.map(u => lib.match(u).then(h => h || lib.add(new Request(u, { mode: 'cors' }))).catch(() => {})));
     const font = await caches.open(FONT_CACHE);
     await font.add(new Request(FONT_CSS, { mode: 'cors' })).catch(() => {});
@@ -39,7 +39,8 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     const keep = [APP_CACHE, LIB_CACHE, FONT_CACHE];
-    for (const k of await caches.keys()) if (!keep.includes(k)) await caches.delete(k);
+    for (const k of await caches.keys())
+      if (!keep.includes(k)) await caches.delete(k);
     await self.clients.claim();
   })());
 });
@@ -65,7 +66,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-
+  
   if (url.origin === location.origin) {
     if (req.mode === 'navigate') {
       e.respondWith((async () => {
